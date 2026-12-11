@@ -292,11 +292,12 @@ function makeHand(s, k) {
     m.position.sub(pinch);
     // 窄袖顺着小臂真实方向，盖住手肘（上臂已塌缩）；袖口金/银边
     const dir = elbow.clone().sub(wrist), len = dir.length(); dir.normalize();
+    // 小臂最粗处半径约 .33（实测），袖口 .38 才包得住
     const cuffAt = wrist.clone().addScaledVector(dir, len*.45), end = elbow.clone().addScaledVector(dir, 4);
     const d = end.clone().sub(cuffAt);
-    const sleeve = mesh(new THREE.CylinderGeometry(.42, .27, d.length(), 28, 1, true), new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), 0, 0, 0, h);
+    const sleeve = mesh(new THREE.CylinderGeometry(.5, .38, d.length(), 28, 1, true), new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), 0, 0, 0, h);
     sleeve.position.copy(cuffAt).addScaledVector(d, .5); sleeve.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
-    const cuff = mesh(new THREE.TorusGeometry(.27, .025, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
+    const cuff = mesh(new THREE.TorusGeometry(.38, .03, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
     cuff.position.copy(cuffAt); cuff.lookAt(cuffAt.clone().add(dir));
   }).catch(e => console.error('手模型载入失败', e));
   return h;
