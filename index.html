@@ -192,7 +192,6 @@ const SIDE = {
   b: { z: -1, cloth: 0x23263a, text: '#111111', top: 0x3c4466, hair: 0x4a4458, cuff: 0xc9d4e6 },
 };
 const VRM_URL = 'https://cdn.jsdelivr.net/gh/pixiv/three-vrm@dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm';
-const HAND_URL = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/generic-hand/right.glb';
 const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const CHAR_SCALE = 6.8, CHAR_Y = -7.1, CHAR_Z = 8.6;
@@ -261,62 +260,48 @@ function idle(dt) { // 眨眼、表情、呼吸、头发物理
   }
 }
 
-// 第一人称的手：WebXR 真人手部模型。它的关节是平铺的（互不父子），弯指要自己转整条链。
-// 原点 = 拇指与食指捏住棋子处，手臂朝 +z
-const skin = new THREE.MeshPhysicalMaterial({ color: 0xd69a7e, roughness: .55, sheen: .35, sheenColor: 0xff8a70, sheenRoughness: .6 });
-const JOINTS = ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'];
-function poseHand(bone) {
-  const chain = f => JOINTS.map(j => bone[`${f}-${j}`]).filter(Boolean);
-  const rotFrom = (joints, k, q) => { // 绕第 k 个关节转它和后面所有关节
-    const pivot = joints[k].position.clone();
-    for (let m = k; m < joints.length; m++) {
-      if (m > k) joints[m].position.sub(pivot).applyQuaternion(q).add(pivot);
-      joints[m].quaternion.premultiply(q);
-    }
-  };
-  const palmAxis = V(0, 0, -1); // 静止姿态：手指 -y，掌心 -x；绕 -z 转 = 往掌心弯
-  const curl = (f, angles) => { const c = chain(f); angles.forEach((a, i) => rotFrom(c, i + 1, new THREE.Quaternion().setFromAxisAngle(palmAxis, a))); };
-  curl('index-finger', [.5, .6, .35]);
-  curl('middle-finger', [.45, .55, .35]);
-  curl('ring-finger', [.55, .6, .4]);
-  curl('pinky-finger', [.6, .65, .45]);
-  // 拇指整条转过去，指尖贴到食指指尖
-  const th = chain('thumb'), base = th[0].position, tip = th.at(-1).position;
-  const goal = bone['index-finger-tip'].position.clone().add(V(-.004, .004, -.012));
-  rotFrom(th, 0, new THREE.Quaternion().setFromUnitVectors(tip.clone().sub(base).normalize(), goal.sub(base).normalize()));
-}
-function makeHand(s) {
+// 第一人称的手：借角色 VRM 自己的手（日系、手指纤细、肤色一致）。
+// 做法：hips 缩到 ~0 让全身塌成一点，右小臂再反向放大回来 → 只剩小臂+手，手腕是模型自己的皮肤，天然连着。
+const loadVrm = k => loader.loadAsync((k === 'r' ? 'red' : 'black') + '.vrm').catch(() => loader.loadAsync(VRM_URL));
+const HP = { thumb: [.3, -.6, .3], index: [.55, .6, .45], rest: [.35, .45, .35], scale: 10, wrist: .45 }; // 捏棋手势（拇指角度是搜索出来让指尖贴近食指的）
+function makeHand(s, k) {
   const h = new THREE.Group(); scene.add(h); h.visible = false;
-  loader.loadAsync(HAND_URL).then(gltf => {
-    const m = gltf.scene, bone = {};
-    m.traverse(n => { if (n.isBone) bone[n.name] = n; if (n.isMesh) { n.material = skin; n.castShadow = true; n.frustumCulled = false; } });
-    poseHand(bone);
-    // 静止：指 -y、拇指侧 -z、掌心 -x  →  指向前下方、拇指朝左、掌心朝下
+  loadVrm(k).then(gltf => {
+    const vrm = gltf.userData.vrm, n = name => vrm.humanoid.getNormalizedBoneNode(name), raw = name => vrm.humanoid.getRawBoneNode(name);
+        vrm.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; [].concat(o.material).forEach(m => {
+      m.visible = /^Body.*SKIN/.test(m.name);        // 只要皮肤，袖口等衣服会被拉伸，藏掉
+    }); } });
+    h.userData.vrm = vrm;
+    // 手势：T-pose 下右手指向 -x、掌心 -y；绕 +z 转 = 往掌心弯
+    const fingers = { Index: HP.index, Middle: HP.rest, Ring: HP.rest, Little: HP.rest.map(a => a + .1) };
+    for (const [f, a] of Object.entries(fingers)) ['Proximal', 'Intermediate', 'Distal'].forEach((j, i) => n('right' + f + j).rotation.z = a[i]);
+    n('rightThumbMetacarpal').rotation.set(...HP.thumb);
+    n('rightHand').rotation.z = HP.wrist;               // 手腕自然下压
+    vrm.humanoid.update();
+    raw('hips').scale.setScalar(1e-4); raw('rightLowerArm').scale.setScalar(1e4); // 只留右小臂+手
+    // 朝向：静止 小臂指向 -x、拇指侧 +z  →  小臂朝前下方伸、拇指朝左
     const basis = (f, l) => new THREE.Matrix4().makeBasis(f, l, l.clone().cross(f));
-    const F = V(.1, -.5, -1).normalize(), L = V(-1, -.25, 0).normalize();
-    m.quaternion.setFromRotationMatrix(basis(F, L).multiply(basis(V(0, -1, 0), V(0, 0, -1)).invert()));
-    m.scale.setScalar(12);
-    m.updateMatrixWorld(true);
-    const at = n => bone[n].getWorldPosition(new THREE.Vector3());
-    const pinch = at('index-finger-tip').add(at('thumb-tip')).multiplyScalar(.5);
-    const wrist = at('wrist').sub(pinch);
-    m.position.sub(pinch); h.add(m);
-    // 小臂 + 广袖 + 金/银袖口
-    const arm = (a, b, r0, r1, mtl, open) => {
-      const d = b.clone().sub(a);
-      const c = mesh(new THREE.CylinderGeometry(r1, r0, d.length(), 28, 1, open), mtl, 0, 0, 0, h);
-      c.position.copy(a).addScaledVector(d, .5); c.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
-    };
-    const dir = V(.1, .8, 1).normalize(), elbow = wrist.clone().addScaledVector(dir, 3.6);
-    arm(wrist.clone().addScaledVector(dir, -.05), elbow, .2, .26, skin);
-    const cuffAt = wrist.clone().addScaledVector(dir, 1.1);
-    arm(cuffAt, elbow.clone().addScaledVector(dir, 3), .3, .4, new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), true);
-    const cuff = mesh(new THREE.TorusGeometry(.3, .03, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
+    const F = V(.1, -.4, -1).normalize(), L = V(-1, -.25, 0).normalize();
+    const m = vrm.scene;
+    m.quaternion.setFromRotationMatrix(basis(F, L).multiply(basis(V(-1, 0, 0), V(0, 0, 1)).invert()));
+    m.scale.setScalar(HP.scale); h.add(m); h.updateMatrixWorld(true);
+    const at = name => h.worldToLocal(raw(name).getWorldPosition(new THREE.Vector3()));
+    const tip = (a, b) => at(b).lerp(at(a), -.8); // 末节再往外延一点 ≈ 指尖
+    const pinch = tip('rightIndexIntermediate', 'rightIndexDistal').add(tip('rightThumbProximal', 'rightThumbDistal')).multiplyScalar(.5);
+    const wrist = at('rightHand').sub(pinch), elbow = at('rightLowerArm').sub(pinch);
+    m.position.sub(pinch);
+    // 窄袖顺着小臂真实方向，盖住手肘（上臂已塌缩）；袖口金/银边
+    const dir = elbow.clone().sub(wrist), len = dir.length(); dir.normalize();
+    const cuffAt = wrist.clone().addScaledVector(dir, len*.45), end = elbow.clone().addScaledVector(dir, 4);
+    const d = end.clone().sub(cuffAt);
+    const sleeve = mesh(new THREE.CylinderGeometry(.42, .27, d.length(), 28, 1, true), new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), 0, 0, 0, h);
+    sleeve.position.copy(cuffAt).addScaledVector(d, .5); sleeve.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
+    const cuff = mesh(new THREE.TorusGeometry(.27, .025, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
     cuff.position.copy(cuffAt); cuff.lookAt(cuffAt.clone().add(dir));
   }).catch(e => console.error('手模型载入失败', e));
   return h;
 }
-const hands = { r: makeHand(SIDE.r), b: makeHand(SIDE.b) };
+const hands = { r: makeHand(SIDE.r, 'r'), b: makeHand(SIDE.b, 'b') };
 hands.b.rotation.y = Math.PI;
 
 /* ───────── 棋子 ───────── */
