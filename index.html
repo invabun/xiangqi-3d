@@ -245,16 +245,33 @@ for (const [k, s] of Object.entries(SIDE)) {
   }).catch(e => console.error('角色载入失败', e));
 }
 function feel(side, name, secs = 1.6) { const g = girls[side]; if (g) { g.mood = name; g.moodT = secs; } }
-function idle(dt) { // 眨眼、表情、呼吸、头发物理
-  for (const g of Object.values(girls)) {
-    const e = g.vrm.expressionManager;
+// 视线/情绪：轮到她 → 看棋盘，想久了露出思考；轮到你 → 看着你，你想太久她会催
+const boardEye = new THREE.Object3D(), thinkEye = new THREE.Object3D(); scene.add(boardEye, thinkEye);
+let waitT = 0, waitTurn = null;
+const THINK_AFTER = 6, URGE_AFTER = 12;
+function idle(dt) { // 眨眼、表情、视线、呼吸、头发物理
+  if (turn !== waitTurn || busy || over) { waitTurn = turn; waitT = 0; } else waitT += dt;
+  for (const [k, g] of Object.entries(girls)) {
+    const e = g.vrm.expressionManager, mine = turn === k && !over;
     g.t += dt; g.blink -= dt; g.moodT -= dt;
     if (g.blink < -.14) g.blink = 2 + Math.random()*4;
-    e.setValue('blink', g.blink < 0 ? Math.sin(-g.blink/.14*Math.PI) : 0);
-    for (const m of ['surprised', 'happy', 'angry']) e.setValue(m, g.mood === m ? Math.min(1, g.moodT*2, 1.6 - g.moodT + .3) : 0);
-    e.setValue('relaxed', g.mood ? 0 : .35);
+    // 每 6 秒一轮，前 2.5 秒做动作，像人一样一阵一阵的
+    const phase = (waitT % 6) < 2.5;
+    const think = !g.mood && mine && waitT > THINK_AFTER && phase;
+    const urge = !g.mood && !mine && !over && waitT > URGE_AFTER && phase;
+    thinkEye.position.set(2.5*SIDE[k].z, 6, 7*SIDE[k].z);   // 斜上方：想事情时眼睛往上飘
+    boardEye.position.set(0, 0, 1.5*SIDE[k].z);            // 看自己这半边棋盘
+    thinkEye.updateMatrixWorld(); boardEye.updateMatrixWorld();
+    g.vrm.lookAt.target = think ? thinkEye : mine ? boardEye : camera;
+    e.setValue('blink', think ? .25 : g.blink < 0 ? Math.sin(-g.blink/.14*Math.PI) : 0);
+    for (const m of ['surprised', 'happy']) e.setValue(m, g.mood === m ? Math.min(1, g.moodT*2, 1.6 - g.moodT + .3) : 0);
+    e.setValue('angry', g.mood === 'angry' ? Math.min(1, g.moodT*2) : urge ? .5 : 0);
+    e.setValue('ou', think ? .35 : 0);                     // 想事情时嘴微微嘟起
+    e.setValue('relaxed', g.mood || think || urge ? 0 : .35);
     const head = g.vrm.humanoid.getNormalizedBoneNode('head');
-    head.rotation.z = Math.sin(g.t*.6)*.05; head.rotation.y = Math.sin(g.t*.37)*.06;
+    head.rotation.z = think ? .14 : Math.sin(g.t*.6)*.05;
+    head.rotation.y = think ? -.12 : Math.sin(g.t*.37)*.06;
+    head.rotation.x = urge ? Math.abs(Math.sin(g.t*9))*.09 : mine && !think ? .12 : 0; // 催：连连点头；自己走：低头看棋
     g.vrm.humanoid.getNormalizedBoneNode('chest').rotation.x = Math.sin(g.t*1.6)*.015;
     g.vrm.update(dt);
   }
