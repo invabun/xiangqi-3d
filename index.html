@@ -276,10 +276,10 @@ function poseHand(bone) {
   };
   const palmAxis = V(0, 0, -1); // 静止姿态：手指 -y，掌心 -x；绕 -z 转 = 往掌心弯
   const curl = (f, angles) => { const c = chain(f); angles.forEach((a, i) => rotFrom(c, i + 1, new THREE.Quaternion().setFromAxisAngle(palmAxis, a))); };
-  curl('index-finger', [.45, .55, .35]);
-  curl('middle-finger', [.9, 1.15, .6]);
-  curl('ring-finger', [1.05, 1.25, .65]);
-  curl('pinky-finger', [1.15, 1.3, .7]);
+  curl('index-finger', [.5, .6, .35]);
+  curl('middle-finger', [.45, .55, .35]);
+  curl('ring-finger', [.55, .6, .4]);
+  curl('pinky-finger', [.6, .65, .45]);
   // 拇指整条转过去，指尖贴到食指指尖
   const th = chain('thumb'), base = th[0].position, tip = th.at(-1).position;
   const goal = bone['index-finger-tip'].position.clone().add(V(-.004, .004, -.012));
@@ -295,7 +295,7 @@ function makeHand(s) {
     const basis = (f, l) => new THREE.Matrix4().makeBasis(f, l, l.clone().cross(f));
     const F = V(.1, -.5, -1).normalize(), L = V(-1, -.25, 0).normalize();
     m.quaternion.setFromRotationMatrix(basis(F, L).multiply(basis(V(0, -1, 0), V(0, 0, -1)).invert()));
-    m.scale.setScalar(10);
+    m.scale.setScalar(12);
     m.updateMatrixWorld(true);
     const at = n => bone[n].getWorldPosition(new THREE.Vector3());
     const pinch = at('index-finger-tip').add(at('thumb-tip')).multiplyScalar(.5);
@@ -307,11 +307,11 @@ function makeHand(s) {
       const c = mesh(new THREE.CylinderGeometry(r1, r0, d.length(), 28, 1, open), mtl, 0, 0, 0, h);
       c.position.copy(a).addScaledVector(d, .5); c.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
     };
-    const dir = V(.15, .45, 1).normalize(), elbow = wrist.clone().addScaledVector(dir, 3.6);
-    arm(wrist.clone().addScaledVector(dir, -.05), elbow, .24, .32, skin);
-    const cuffAt = wrist.clone().addScaledVector(dir, 1.7);
-    arm(cuffAt, elbow.clone().addScaledVector(dir, 2.5), .42, .7, new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), true);
-    const cuff = mesh(new THREE.TorusGeometry(.42, .035, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
+    const dir = V(.1, .8, 1).normalize(), elbow = wrist.clone().addScaledVector(dir, 3.6);
+    arm(wrist.clone().addScaledVector(dir, -.05), elbow, .2, .26, skin);
+    const cuffAt = wrist.clone().addScaledVector(dir, 1.1);
+    arm(cuffAt, elbow.clone().addScaledVector(dir, 3), .3, .4, new THREE.MeshStandardMaterial({ color: s.cloth, roughness: .65, side: THREE.DoubleSide }), true);
+    const cuff = mesh(new THREE.TorusGeometry(.3, .03, 10, 40), new THREE.MeshStandardMaterial({ color: s.cuff, metalness: .9, roughness: .25 }), 0, 0, 0, h);
     cuff.position.copy(cuffAt); cuff.lookAt(cuffAt.clone().add(dir));
   }).catch(e => console.error('手模型载入失败', e));
   return h;
@@ -594,21 +594,21 @@ async function play(from, to) {
   select(null);
   history.push({ board: board.slice(), turn });
   const p = meshes[from], victim = meshes[to], dest = pos(to), hand = hands[turn];
-  const rest = new THREE.Vector3(2.2, 1.2, 7.5 * SIDE[turn].z);
+  const rest = new THREE.Vector3(2.2, 1.2, 7.5 * SIDE[turn].z), G = V(0, .24, .4 * SIDE[turn].z); // G = 捏住棋子近侧边缘
   delete meshes[from]; meshes[to] = p; p.userData.index = to;
   board = apply(board, from, to);
 
   hand.position.copy(rest); hand.visible = true;
-  await moveTo(hand, p.position.clone().setY(.15), .45, .8);
+  await moveTo(hand, p.position.clone().add(G), .45, .8);
   if (victim) { // 点将：手拍一下棋子，棋子自己出招
-    await tween(.18, k => hand.position.y = .15 + Math.sin(Math.PI*k)*.4);
+    await tween(.18, k => hand.position.y = G.y + Math.sin(Math.PI*k)*.4);
     sound(250, .15, { type: 'triangle' });
     moveTo(hand, rest, .6).then(() => hand.visible = false);
     await KILL[p.userData.code[1]](p, victim, dest);
   } else {
     const grab = p.position.clone();
-    await Promise.all([moveTo(p, grab.clone().setY(.7), .2), moveTo(hand, grab.clone().setY(.85), .2)]);
-    await Promise.all([moveTo(p, dest, .55, .8), moveTo(hand, dest.clone().setY(.15), .55, .8)]);
+    await Promise.all([moveTo(p, grab.clone().setY(.7), .2), moveTo(hand, grab.clone().setY(.7).add(G), .2)]);
+    await Promise.all([moveTo(p, dest, .55, .8), moveTo(hand, dest.clone().add(G), .55, .8)]);
     sound(180, .12, { type: 'triangle', vol: .5 }); sound(2000, .05, { noise: true, vol: .2 });
     await moveTo(hand, rest, .4);
     hand.visible = false;
