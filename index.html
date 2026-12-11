@@ -698,7 +698,7 @@ async function online(code) {
     $('net').textContent = '联机中 · ' + (host ? '红' : '黑'); $('undo').disabled = true;
     banner('对手已就座', '#7fd4ff');
     c.on('data', m => { // 对手的走法排队播放，不会和自己的动画打架
-      if (m.t === 'move') queue = queue.then(() => play(m.from, m.to));
+      if (m.t === 'move') queue = queue.then(() => turn !== me && board[m.from]?.[0] === turn && legal(board, m.from).includes(m.to) && play(m.from, m.to)); // 不合法的走法直接丢掉
       if (m.t === 'new') queue = queue.then(newGame);
     });
     c.on('close', () => { net = null; banner('对手离线', '#ff9a3b'); $('net').textContent = '联机'; $('undo').disabled = false; showTurn(); });
